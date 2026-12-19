@@ -1,8 +1,7 @@
-//! Puts music under the cleaned voice without masking it: the
-//! whole track ducks while someone speaks, and each band where the voice needs
-//! room ducks further.
+//! Puts music under the cleaned voice without masking it: the whole track ducks
+//! while someone speaks, and each band where the voice needs room ducks further.
 use crate::analysis::{db, mixdown, percentile};
-use crate::resample::resample;
+use crate::resample::{resample, resample_range, resampled_len};
 use crate::stft::{frame_len, Stft};
 use crate::{level, Audio};
 use std::sync::Arc;
@@ -79,17 +78,18 @@ impl MusicBed {
             voice.push(voice[0].clone());
         }
         let start = (self.offset_s * sr as f64) as usize;
-        // Only the part that will be heard needs resampling.
-        let need = ((start + n) as f64 / sr as f64 + 1.0) * t.sample_rate as f64;
+        let long = resampled_len(t.len(), t.sample_rate, sr);
         let mut sides: Vec<Vec<f32>> = t
             .channels
             .iter()
             .take(if stereo { 2 } else { 1 })
             .map(|c| {
-                let part: Vec<f32> =
-                    c[..c.len().min(need as usize)].iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect();
-                let long = resample(&part, t.sample_rate, sr);
-                looped(&long, start, n, sr)
+                let c: Vec<f32> = c.iter().map(|v| if v.is_finite() { *v } else { 0.0 }).collect();
+                if start + n <= long {
+                    resample_range(&c, t.sample_rate, sr, start..start + n)
+                } else {
+                    looped(&resample(&c, t.sample_rate, sr), start, n, sr)
+                }
             })
             .collect();
         let (rise, fall) = (sr as usize, 3 * sr as usize);
@@ -116,9 +116,6 @@ impl MusicBed {
 fn looped(x: &[f32], start: usize, n: usize, sr: u32) -> Vec<f32> {
     if x.is_empty() {
         return vec![0.0; n];
-    }
-    if start + n <= x.len() {
-        return x[start..start + n].to_vec();
     }
     let fade = (2 * sr as usize).min(x.len() / 4);
     let period = x.len() - fade;
@@ -242,13 +239,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn short_tracks_loop_without_gaps_and_long_ones_are_cut() {
+    fn short_tracks_loop_without_gaps() {
         let x = vec![1f32; 1000];
         let y = looped(&x, 0, 5000, 100);
         assert_eq!(y.len(), 5000);
         assert!(y.iter().all(|v| (0.99..1.42).contains(v)));
-        let ramp: Vec<f32> = (0..1000).map(|i| i as f32).collect();
-        assert_eq!(looped(&ramp, 100, 900, 100), ramp[100..]);
+    }
+
+    #[test]
+    fn a_part_of_a_track_resamples_like_the_whole() {
+        let x: Vec<f32> = (0..4410).map(|i| (i as f32 * 0.05).sin()).collect();
+        let y = resample(&x, 44_100, 48_000);
+        assert_eq!(y.len(), 4800);
+        assert_eq!(resample_range(&x, 44_100, 48_000, 3000..4800), y[3000..]);
     }
 
     #[test]

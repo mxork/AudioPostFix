@@ -1,6 +1,6 @@
 use std::f32::consts::TAU;
 use voiceclean_core::realtime::{Profile, Realtime, RealtimeParams, FFT_SIZES};
-use voiceclean_core::{analysis, filters::Biquad, io, level, mix, process, repair, tone, Audio, EqStyle, Loudness, MusicBed, MusicMix, Settings};
+use voiceclean_core::{analysis, filters::Biquad, io, level, mix, process, repair, tone, Audio, EqStyle, Loudness, MusicBed, MusicMix, Settings, Stage};
 
 const SR: u32 = 48_000;
 
@@ -29,22 +29,7 @@ fn voice(seconds: usize) -> Vec<f32> {
 }
 
 fn off() -> Settings {
-    Settings {
-        declip: false, dethump: false, deplosive: false, demouth: None,
-        highpass_hz: None,
-        dehum: false,
-        declick: None,
-        denoise_db: None,
-        deverb: false,
-        auto_eq: None,
-        deess: None,
-        compress: None,
-        expand: None,
-        room: None,
-        loudness: None,
-        ceiling_db: 0.0,
-        ..Settings::default()
-    }
+    Settings { ceiling_db: 0.0, ..Settings::off() }
 }
 
 fn run(x: &[f32], s: &Settings) -> Vec<f32> {
@@ -54,6 +39,20 @@ fn run(x: &[f32], s: &Settings) -> Vec<f32> {
 
 fn rms_db(x: &[f32]) -> f32 {
     analysis::db(x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32)
+}
+
+#[test]
+fn stages_are_listed_in_chain_order() {
+    assert!(Stage::ALL.iter().enumerate().all(|(i, s)| *s as usize == i));
+}
+
+/// A clip without measurable loudness must come back at its own level.
+#[test]
+fn a_quiet_clip_keeps_its_level_in_previews() {
+    let a = Audio { sample_rate: SR, channels: vec![noise(12 * SR as usize, 1e-4, 5)] };
+    let s = Settings { loudness: Some(Loudness::Input), ..off() };
+    let p = voiceclean_core::preview::excerpt(&a, 10.0, 0.0, Stage::Loudness, &s).unwrap();
+    assert!((rms_db(&p.after.channels[0]) - rms_db(&a.channels[0][..10 * SR as usize])).abs() < 0.1);
 }
 
 #[test]
@@ -447,6 +446,7 @@ fn a_click_is_repaired_with_its_bounces() {
         }
     }
     // Only the first hit is marked, as on the recordings.
+    #[allow(clippy::single_range_in_vec_init)]
     let clicks = [at - 48..at + 144];
     let mut y = x.clone();
     repair::repair_clicks(&mut y, SR, &clicks, 0.5);

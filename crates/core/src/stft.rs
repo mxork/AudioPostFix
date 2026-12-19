@@ -36,7 +36,7 @@ pub struct Stft {
 
 impl Stft {
     pub fn new(n: usize) -> Self {
-        assert!(n % 4 == 0);
+        assert!(n.is_multiple_of(4));
         let mut p = RealFftPlanner::new();
         Self {
             n,

@@ -2,7 +2,7 @@
 //! de-esser. Latency equals the FFT size. The batch dereverberation filter
 //! needs the whole file, so only the decay-model suppression runs here.
 use crate::denoise::{Suppressor, SuppressorParams};
-use crate::filters::{Biquad, DeEsser};
+use crate::filters::{butterworth_highpass, Biquad, DeEsser};
 use crate::stft::{sqrt_hann, C32};
 use realfft::{ComplexToReal, RealFftPlanner, RealToComplex};
 use std::sync::Arc;
@@ -149,11 +149,8 @@ impl Realtime {
         let old = self.params;
         if force || (p.highpass_hz, p.highpass_slope) != (old.highpass_hz, old.highpass_slope) {
             self.sections = (p.highpass_slope / 12).min(4) as usize;
-            let order = 4 * self.sections.max(1);
-            for i in 0..self.sections {
-                let a = std::f64::consts::PI * (2 * i + 1) as f64 / order as f64;
-                let q = 1.0 / (2.0 * a.cos());
-                let f = Biquad::highpass(self.sr as f64, p.highpass_hz as f64, q);
+            let filters = butterworth_highpass(self.sr as f64, p.highpass_hz as f64, p.highpass_slope);
+            for (i, f) in filters.take(self.sections).enumerate() {
                 self.ch.iter_mut().for_each(|c| c.hp[i].retune(&f));
             }
         }

@@ -26,7 +26,7 @@ pub struct PauseInfo {
     pub audio: Arc<Audio>,
 }
 
-/// One stage run alone on an excerpt. Tracks are before, after, removed.
+/// What one stage does to an excerpt. Tracks are before, after, removed.
 pub struct Ready {
     /// What the noise stage measured, for its excerpt only.
     pub pauses: Option<PauseInfo>,
@@ -37,15 +37,7 @@ pub struct Ready {
 impl Ready {
     /// `added`: the stage added a track, so the third track is after minus before.
     pub fn new(e: voiceclean_core::preview::Excerpt, added: bool) -> Ready {
-        let removed = if added {
-            // A mono excerpt can come back stereo, so each side is compared with the one before channel.
-            let last = e.before.channels.len() - 1;
-            let channels = e.after.channels.iter().enumerate();
-            let channels = channels.map(|(c, a)| a.iter().zip(&e.before.channels[c.min(last)]).map(|(a, b)| a - b).collect());
-            Audio { sample_rate: e.after.sample_rate, channels: channels.collect() }
-        } else {
-            e.removed()
-        };
+        let removed = if added { e.added() } else { e.removed() };
         let pauses = e.pauses.map(|p| PauseInfo { count: p.count, seconds: p.seconds, used: p.used, audio: Arc::new(p.audio) });
         Ready { pauses, boost_db: model::boost_db(&removed), tracks: [Arc::new(e.before), Arc::new(e.after), Arc::new(removed)] }
     }

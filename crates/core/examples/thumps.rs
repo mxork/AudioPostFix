@@ -1,4 +1,4 @@
-//! Prints thumps and plosives. usage: thumps FILE
+//! Prints thumps and plosives. usage: thumps FILE [SENSITIVITY]
 use voiceclean_core::{analysis::mixdown, io, repair::find_low_bursts};
 fn main() {
     let f = io::read(std::env::args().nth(1).unwrap().as_ref()).unwrap();

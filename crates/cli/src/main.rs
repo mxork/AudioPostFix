@@ -1,7 +1,10 @@
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 use std::process::ExitCode;
-use voiceclean_core::{Compressor, Expander, Room, RoomKind, analyze, io, level, offline::list_hz, voice_over_noise, process, DenoiseStyle, EqStyle, Loudness, MusicBed, MusicMix, Report, Sensitivity, Settings};
+use voiceclean_core::{
+    analyze, io, level, offline::list_hz, process, voice_over_noise, Compressor, DenoiseStyle, EqStyle, Expander, Loudness, MusicBed, MusicMix, Report,
+    Room, RoomKind, Sensitivity, Settings,
+};
 
 #[derive(Clone, Copy, ValueEnum)]
 enum RoomArg {
@@ -198,25 +201,25 @@ fn main() -> ExitCode {
 }
 
 fn run(a: Args) -> Result<(), String> {
-    let input = a.input;
+    let input = &a.input;
     if let (Some(out), false) = (&a.output, a.analyze) {
         let same = |p: &PathBuf| matches!((p.canonicalize(), out.canonicalize()), (Ok(x), Ok(y)) if x == y);
-        if same(&input) || a.music_file.as_ref().is_some_and(same) {
+        if same(input) || a.music_file.as_ref().is_some_and(same) {
             return Err("the output would overwrite an input file".into());
         }
         if out.exists() && !a.force {
             return Err(format!("{} exists, pass --force to overwrite it", out.display()));
         }
     }
-    let (audio, source) = io::read_with_format(&input)?;
+    let (audio, source) = io::read_with_format(input)?;
     if a.analyze {
         let d = Sensitivity::default();
         let s = Sensitivity { click: a.declick.unwrap_or(d.click), mouth: a.demouth.unwrap_or(d.mouth), thump: a.dethump.unwrap_or(d.thump) };
         print_report(&analyze(&audio, s));
         return Ok(());
     }
-    let path = a.output.unwrap();
-    let mut format = source.for_path(&path)?;
+    let path = a.output.as_ref().unwrap();
+    let mut format = source.for_path(path)?;
     if let Some(bits) = a.bits {
         if !format.codec.is_lossless() {
             return Err(format!("--bits does not apply to .{} files", format.ext));
@@ -229,6 +232,35 @@ fn run(a: Args) -> Result<(), String> {
         };
     }
     format.check()?;
+    let bed = match &a.music_file {
+        Some(f) => Some(MusicBed::new(io::read(f)?)),
+        None => None,
+    };
+    let needed = a.denoise.is_none() || (a.expand > 0.0 && a.expand_threshold.is_none());
+    let over = if needed { voice_over_noise(&audio) } else { None };
+    let settings = settings(&a, over, bed)?;
+    if let (Some(o), false) = (over, a.quiet) {
+        let nr = settings.denoise_db.unwrap_or(0.0);
+        let t = settings.expand.map(|e| format!(", expander threshold {:.0} dB under the loud words", e.threshold_db));
+        println!("  voice {o:.0} dB over the noise: noise reduction {nr:.0} dB{}", t.unwrap_or_default());
+    }
+    let mut last = String::new();
+    let (out, notes) = process(&audio, &settings, &mut |stage, _| {
+        if !a.quiet && stage != last {
+            eprintln!("{stage}");
+            last = stage.to_string();
+        }
+    })?;
+    io::write(path, &out, &format)?;
+    if !a.quiet {
+        notes.iter().for_each(|n| println!("  {n}"));
+        println!("wrote {} ({format})", path.display());
+    }
+    Ok(())
+}
+
+/// `over` is the distance between the loud words and the noise in dB, if known.
+fn settings(a: &Args, over: Option<f32>, bed: Option<MusicBed>) -> Result<Settings, String> {
     let &[attack_ms, hold_ms, release_ms] = &a.duck_times[..] else {
         return Err("--duck-times takes ATTACK,HOLD,RELEASE in ms".into());
     };
@@ -242,31 +274,21 @@ fn run(a: Args) -> Result<(), String> {
         threshold_db: a.duck_threshold,
         clearance_db: a.carve_clearance,
     };
-    let bed = match &a.music_file {
-        Some(f) => Some(MusicBed { mix, ..MusicBed::new(io::read(f)?) }),
-        None => None,
-    };
-    let positive = |v: f32| (v > 0.0).then_some(v);
     let &[attack_ms, release_ms] = &a.compress_times[..] else {
         return Err("--compress-times takes ATTACK,RELEASE in ms".into());
     };
     let &[open_ms, hold_ms, close_ms] = &a.expand_times[..] else {
         return Err("--expand-times takes OPEN,HOLD,CLOSE in ms".into());
     };
-    let needed = a.denoise.is_none() || (a.expand > 0.0 && a.expand_threshold.is_none());
-    let over = if needed { voice_over_noise(&audio) } else { None };
+    let positive = |v: f32| (v > 0.0).then_some(v);
     let denoise = a.denoise.or(over.map(level::fitting_denoise_db)).unwrap_or(15.0);
     let mut expander = Expander { range_db: a.expand, ratio: a.expand_ratio, open_ms, hold_ms, close_ms, ..Expander::default() };
     if let Some(t) = a.expand_threshold.or(over.map(|o| expander.fitting_threshold_db(o, denoise.max(0.0)))) {
         expander.threshold_db = t;
     }
-    if let (Some(o), false) = (over, a.quiet) {
-        let t = expander.threshold_db;
-        println!("  voice {o:.0} dB over the noise: noise reduction {denoise:.0} dB, expander threshold {t:.0} dB under the loud words");
-    }
-    let settings = Settings {
+    Ok(Settings {
         declip: !a.no_declip,
-        bed,
+        bed: bed.map(|b| MusicBed { mix, ..b }),
         dethump: a.dethump.is_some(),
         deplosive: a.deplosive,
         deplosive_strength: a.deplosive_strength,
@@ -313,20 +335,7 @@ fn run(a: Args) -> Result<(), String> {
         .map(|kind| Room { kind, level_db: a.room_level.min(0.0) }),
         loudness: (!a.no_loudness).then_some(a.loudness.map_or(Loudness::Input, Loudness::Lufs)),
         ..Settings::default()
-    };
-    let mut last = String::new();
-    let (out, notes) = process(&audio, &settings, &mut |stage, _| {
-        if !a.quiet && stage != last {
-            eprintln!("{stage}");
-            last = stage.to_string();
-        }
-    })?;
-    io::write(&path, &out, &format)?;
-    if !a.quiet {
-        notes.iter().for_each(|n| println!("  {n}"));
-        println!("wrote {} ({format})", path.display());
-    }
-    Ok(())
+    })
 }
 
 fn print_report(r: &Report) {
@@ -351,5 +360,23 @@ fn print_report(r: &Report) {
     println!("esses       {}", r.esses.len());
     for c in &r.eq {
         println!("suggested EQ {:.1} dB at {:.0} Hz", c.db, c.hz);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The numbers in the help text are written by hand.
+    #[test]
+    fn default_flags_match_core_defaults() {
+        let parse = |flags: &[&str]| Args::parse_from(["voiceclean", "a.wav", "b.wav"].iter().chain(flags));
+        let s = settings(&parse(&[]), None, None).unwrap();
+        assert_eq!(format!("{s:?}"), format!("{:?}", Settings::default()));
+        let bed = || Some(MusicBed::new(Default::default()));
+        assert_eq!(settings(&parse(&[]), None, bed()).unwrap().bed.unwrap().mix, MusicMix::default());
+        let a = parse(&["--declick", "--demouth", "--dethump"]);
+        let d = Sensitivity::default();
+        assert_eq!((a.declick, a.demouth, a.dethump), (Some(d.click), Some(d.mouth), Some(d.thump)));
     }
 }

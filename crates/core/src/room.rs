@@ -61,7 +61,9 @@ fn booth(sr: u32) -> Result<[Vec<f32>; 2], String> {
     const SR: f32 = 48_000.0;
     Ok([0, 1].map(|c| {
         let x: Vec<f32> = DATA
-            .chunks_exact(4)
+            .as_chunks::<4>()
+            .0
+            .iter()
             .enumerate()
             .map(|(i, b)| {
                 // The direct sound ends 2 ms in. The voice itself replaces it.
@@ -85,8 +87,7 @@ fn generated(sr: u32, t60: f32, bright_hz: f32, size: [f32; 3]) -> [Vec<f32>; 2]
     let fs = sr as f32;
     let len = (t60 * 1.2 * fs) as usize;
     // Off centre, so that no two walls reflect at the same moment.
-    let voice = [0.43, 0.38, 0.49].map(|k: f32| k);
-    let voice = [voice[0] * size[0], voice[1] * size[1], voice[2] * size[2]];
+    let voice = [0.43 * size[0], 0.38 * size[1], 0.49 * size[2]];
     let decay = |t: f32, t60: f32| 10f32.powf(-3.0 * t / t60);
     [0, 1].map(|c| {
         let mic = [voice[0] + if c == 0 { -0.09 } else { 0.09 }, voice[1] + 0.5, voice[2] + 0.05];

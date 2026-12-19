@@ -75,6 +75,7 @@ Windows builds cross-compile with mingw-w64.
 
     cargo test                          # add --features voiceclean-core/rooms for the recorded booth
     cargo run --release -p voiceclean-core --example bench -- dry-speech.wav
+    scripts/reference.sh                # renders samples/dry again and compares with samples/wet
     scripts/preview.sh                  # 30 s before and after clips into preview/
 
 `bench` damages a dry recording in known ways and prints SDR and log-spectral distance before and after each repair.

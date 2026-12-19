@@ -1,13 +1,13 @@
 //! Prints where pauses and soft syllables sit when the expander gets the signal.
 //! usage: fit FILE.wav...
-use voiceclean_core::{analysis::*, filters::butterworth_highpass, io, level, Expander, process, Settings, Stage};
+use voiceclean_core::{analysis::*, filters::cut_rumble, io, level, Expander, process, Settings, Stage};
 
 fn main() {
     for path in std::env::args().skip(1) {
         let a = io::read(path.as_ref()).unwrap();
         let sr = a.sample_rate;
         let mut x = mixdown(&a.channels);
-        butterworth_highpass(sr as f64, 80.0, 24).into_iter().for_each(|f| f.run(&mut x));
+        cut_rumble(&mut x, sr);
         let raw = find_gaps(&x, sr);
         let pauses = clean_pauses(&x, sr);
         println!("{path}\n  raw: speech {:.1} noise {:.1}, apart {:.1}, {} pauses", raw.speech_db, raw.noise_db, raw.speech_db - raw.noise_db, pauses.len());
@@ -35,8 +35,8 @@ fn main() {
                     let q = |v: &[f32], p| if v.is_empty() { f32::NAN } else { percentile(v, p) };
                     let t = Expander::default().fitting_threshold_db(over, nr);
                     let part = |v: &[f32], t: f32| 100.0 * v.iter().filter(|x| **x > t).count() as f32 / v.len().max(1) as f32;
-                    format!("  threshold {t:.1}: turns down {:.1}% of speech (24 dB: {:.1}%), all 8 dB for {:.0}% of pauses\n{}", part(&said, t), part(&said, 24.0), part(&quiet, t + 8.0), format!("  NR {nr:2}: under the loud words: pauses {:.1} (loudest 5% {:.1}); speech median {:.1}, softest 10% {:.1}, 5% {:.1}, 2% {:.1}; change of loud words {:+.1}",
-                        q(&quiet, 0.5), q(&quiet, 0.05), q(&said, 0.5), q(&said, 0.9), q(&said, 0.95), q(&said, 0.98), at.speech_db - raw.speech_db))
+                    format!("  threshold {t:.1}: turns down {:.1}% of speech (24 dB: {:.1}%), all 8 dB for {:.0}% of pauses\n  NR {nr:2}: under the loud words: pauses {:.1} (loudest 5% {:.1}); speech median {:.1}, softest 10% {:.1}, 5% {:.1}, 2% {:.1}; change of loud words {:+.1}",
+                        part(&said, t), part(&said, 24.0), part(&quiet, t + 8.0), q(&quiet, 0.5), q(&quiet, 0.05), q(&said, 0.5), q(&said, 0.9), q(&said, 0.95), q(&said, 0.98), at.speech_db - raw.speech_db)
                 })
             }).into_iter().map(|j| j.join().unwrap()).collect();
             jobs.iter().for_each(|l| println!("{l}"));

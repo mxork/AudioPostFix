@@ -13,6 +13,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 use voiceclean_core::{analyze, io, process, Audio, Report, Stage};
 
+// A few messages per file, so their size does not matter.
+#[allow(clippy::large_enum_variant)]
 enum Msg {
     Loaded(Result<Loaded, String>),
     Progress(String, f32),
@@ -22,8 +24,17 @@ enum Msg {
     PickedBed(PathBuf),
     Bed(Result<(PathBuf, Audio), String>),
     Saved(Result<PathBuf, String>),
-    Excerpt(Result<(Stage, String, Ready), String>),
-    Clicks(Result<model::Found, String>),
+    Excerpt(Result<Excerpted, String>),
+    /// With the recording that was searched.
+    Clicks(Result<(Arc<Audio>, model::Found), String>),
+}
+
+struct Excerpted {
+    /// The recording it came from, which may have been replaced since.
+    of: Arc<Audio>,
+    stage: Stage,
+    key: String,
+    ready: Ready,
 }
 
 struct Loaded {
@@ -72,9 +83,8 @@ struct App {
     boost: bool,
     /// Why previews cannot play, if so.
     sound: Option<String>,
-    /// Clicks, mouth sounds and thumps, and whether a recount runs.
+    /// Clicks, mouth sounds and thumps.
     ticks: model::Found,
-    recounting: bool,
 }
 
 impl App {
@@ -101,7 +111,6 @@ impl App {
             boost: true,
             sound: None,
             ticks: model::Found::in_report(&Report::default()),
-            recounting: false,
         };
         if let Some(p) = arg {
             app.load(p, ctx);
@@ -169,7 +178,7 @@ impl App {
             ctx,
             move || {
                 let e = voiceclean_core::preview::excerpt(&audio, gain, start, stage, &settings)?;
-                Ok((stage, key, Ready::new(e, added)))
+                Ok(Excerpted { of: audio, stage, key, ready: Ready::new(e, added) })
             },
             |r| Msg::Excerpt(r.and_then(|r| r)),
         );
@@ -186,7 +195,6 @@ impl App {
     /// After a slider is released, recount with its new value.
     fn recount_clicks(&mut self, ctx: &egui::Context) {
         let Some(input) = &self.input else { return };
-        self.recounting = false;
         if self.ticks.fits(&self.opts) {
             return;
         }
@@ -195,9 +203,8 @@ impl App {
             self.ticks = whole;
             return;
         }
-        self.recounting = true;
         let (audio, loudness, start, sens) = (input.audio.clone(), input.report.loudness, self.opts.start_s, self.opts.sensitivity());
-        self.spawn(ctx, move || Ok(model::find_ticks(&audio, loudness, start, sens)), |r| Msg::Clicks(r.and_then(|r| r)));
+        self.spawn(ctx, move || { let found = model::find_ticks(&audio, loudness, start, sens); Ok((audio, found)) }, |r| Msg::Clicks(r.and_then(|r| r)));
     }
 
     fn load_bed(&mut self, path: PathBuf, ctx: &egui::Context) {
@@ -244,7 +251,6 @@ impl App {
                         self.load_bed(PathBuf::from(p), ctx);
                     }
                     self.ticks = model::Found::in_report(&l.report);
-                    self.recounting = false;
                     self.sound = player::probe();
                     self.input = Some(l);
                     self.busy = Busy::No;
@@ -263,14 +269,18 @@ impl App {
                         self.player = Some(Player::new(vec![i.audio.clone(), c.audio.clone()]));
                     }
                     self.cleaned = Some(c);
+                    self.saved = None;
                     self.cleaned_on = true;
                     self.textures = None;
                     self.busy = Busy::No;
                     self.apply_gains();
                     self.step = self.step.after(Event::Processed);
                 }
-                Msg::Excerpt(Ok((st, key, r))) => {
-                    let r = Arc::new(r);
+                Msg::Excerpt(Ok(e)) => {
+                    if !self.is_open(&e.of) {
+                        continue;
+                    }
+                    let (st, key, r) = (e.stage, e.key, Arc::new(e.ready));
                     let current = key == model::stage_key(st, &self.opts);
                     if current {
                         self.pv.store(st, key.clone(), r.clone());
@@ -286,18 +296,23 @@ impl App {
                     self.pv.pending = None;
                     self.error = Some(e);
                 }
-                Msg::Clicks(Ok(found)) => {
-                    if found.fits(&self.opts) {
+                Msg::Clicks(Ok((of, found))) => {
+                    if self.is_open(&of) && found.fits(&self.opts) {
                         self.ticks = found;
-                        self.recounting = false;
                     }
                 }
-                Msg::Clicks(Err(e)) => {
-                    self.recounting = false;
-                    self.error = Some(e);
+                Msg::Clicks(Err(e)) => self.error = Some(e),
+                // The dialogs do not block the window, so the user may have moved on.
+                Msg::PickedOpen(p) => {
+                    if self.step == Step::Open && self.busy == Busy::No {
+                        self.load(p, ctx)
+                    }
                 }
-                Msg::PickedOpen(p) => self.load(p, ctx),
-                Msg::PickedSave(p) => self.save(p, ctx),
+                Msg::PickedSave(p) => {
+                    if self.step == Step::Export && self.busy == Busy::No {
+                        self.save(p, ctx)
+                    }
+                }
                 Msg::PickedBed(p) => self.load_bed(p, ctx),
                 Msg::Bed(r) => {
                     self.reading_bed = false;
@@ -319,6 +334,10 @@ impl App {
         }
     }
 
+    fn is_open(&self, a: &Arc<Audio>) -> bool {
+        self.input.as_ref().is_some_and(|i| Arc::ptr_eq(&i.audio, a))
+    }
+
     fn apply_gains(&self) {
         if let (Some(p), Some(c)) = (&self.player, &self.cleaned) {
             let (a, b) = if self.match_loudness { model::match_gains(c.loudness.0, c.loudness.1) } else { (1.0, 1.0) };
@@ -336,17 +355,12 @@ impl App {
         self.busy = Busy::Saving;
         self.saved = None;
         self.error = None;
-        let (tx, ctx) = (self.tx.clone(), ctx.clone());
-        std::thread::spawn(move || {
-            let _ = tx.send(Msg::Saved(format.and_then(|f| io::write(&path, &audio, &f)).map(|_| path)));
-            ctx.request_repaint();
-        });
+        self.spawn(ctx, move || io::write(&path, &audio, &format?).map(|_| path), |r| Msg::Saved(r.and_then(|r| r)));
     }
 
     fn go(&mut self, e: Event) {
         self.pv.stop();
-        self.pv.pending = None;
-        if matches!(e, Event::Back | Event::Another) && self.step == Step::Compare || e == Event::Another {
+        if e == Event::Another || (e == Event::Back && self.step == Step::Compare) {
             self.player = None;
         }
         if let Some(p) = &self.player {
@@ -458,6 +472,17 @@ fn notch_slider(ui: &mut egui::Ui, v: &mut f32, range: std::ops::RangeInclusive<
     r.changed()
 }
 
+fn error_label(ui: &mut egui::Ui, error: &Option<String>) {
+    if let Some(e) = error {
+        ui.colored_label(Color32::from_rgb(230, 90, 80), format!("Error: {e}"));
+    }
+}
+
+/// Whether a slider came to rest on a new value.
+fn settled(r: &egui::Response) -> bool {
+    r.drag_stopped() || (r.changed() && !r.dragged())
+}
+
 fn stage_header(ui: &mut egui::Ui, step: Step) {
     ui.horizontal(|ui| {
         for (i, (s, name)) in [(Step::Open, "Open"), (Step::Review, "Review"), (Step::Compare, "Compare"), (Step::Export, "Export")].into_iter().enumerate() {
@@ -494,9 +519,7 @@ impl eframe::App for App {
 
 impl App {
     fn error_ui(&self, ui: &mut egui::Ui) {
-        if let Some(e) = &self.error {
-            ui.colored_label(Color32::from_rgb(230, 90, 80), format!("Error: {e}"));
-        }
+        error_label(ui, &self.error);
     }
 
     fn open_ui(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
@@ -551,9 +574,7 @@ impl App {
                     self.opts.music = false;
                 }
             }
-            if let Some(e) = &self.bed_error {
-                ui.colored_label(Color32::from_rgb(230, 90, 80), format!("Error: {e}"));
-            }
+            error_label(ui, &self.bed_error);
         });
         if next {
             self.go(Event::Next);
@@ -579,10 +600,9 @@ impl App {
         let (mut released, mut boost_changed) = (false, false);
         let mut row = |ui: &mut egui::Ui, st: Stage, found: Option<(&str, usize)>| {
             let key = keys.iter().find(|k| k.0 == st).map_or("", |k| k.1.as_str());
-            let off = blocked;
             // Pauses are known only once the noise excerpt has run.
             let found = if st == Stage::Denoise { Some(("pauses", pv.cached(st, key).and_then(|r| r.pauses.as_ref().map(|p| p.count)))) } else { found.map(|(n, c)| (n, Some(c))) };
-            preview_row(ui, pv, st, key, found, off, st == Stage::Music, &mut presses)
+            preview_row(ui, pv, st, key, found, blocked, st == Stage::Music, &mut presses)
         };
         let mut go = false;
         let mut back = false;
@@ -614,7 +634,7 @@ impl App {
                     .custom_parser(model::seconds);
                 let r = ui.add_enabled(last > 0.0 && !busy, slider);
                 moved = r.changed();
-                released |= r.drag_stopped() || (r.changed() && !r.dragged());
+                released |= settled(&r);
             });
             ui.add_space(4.0);
         });
@@ -673,8 +693,7 @@ impl App {
                         }
                         Stage::Dethump => {
                             stage(ui, &mut o.dethump, "Soften thumps", &model::clicks_text(n_thumps, "hits on the desk or the stand", near), |ui| row(ui, Stage::Dethump, Some(("thumps", n_thumps))), |ui| {
-                                let r = ui.add(egui::Slider::new(&mut o.thump_sens, 0.0..=1.0).text("sensitivity"));
-                                released |= r.drag_stopped() || (r.changed() && !r.dragged());
+                                released |= settled(&ui.add(egui::Slider::new(&mut o.thump_sens, 0.0..=1.0).text("sensitivity")));
                                 ui.add(egui::Slider::new(&mut o.thump_strength, 0.0..=1.0).text("strength"));
                             });
                         }
@@ -685,8 +704,7 @@ impl App {
                         }
                         Stage::Demouth => {
                             stage(ui, &mut o.demouth, "Soften mouth sounds and creaks", &model::clicks_text(n_mouth, "ticks", near), |ui| row(ui, Stage::Demouth, Some(("ticks", n_mouth))), |ui| {
-                                let r = ui.add(egui::Slider::new(&mut o.mouth_sens, 0.0..=1.0).text("sensitivity"));
-                                released |= r.drag_stopped() || (r.changed() && !r.dragged());
+                                released |= settled(&ui.add(egui::Slider::new(&mut o.mouth_sens, 0.0..=1.0).text("sensitivity")));
                                 ui.add(egui::Slider::new(&mut o.mouth_strength, 0.0..=1.0).text("strength"));
                             });
                         }
@@ -706,8 +724,7 @@ impl App {
                         }
                         Stage::Declick => {
                             stage(ui, &mut o.declick, "Soften clicks", &model::clicks_text(n_clicks, "clicks", near), |ui| row(ui, Stage::Declick, Some(("clicks", n_clicks))), |ui| {
-                                let r = ui.add(egui::Slider::new(&mut o.click_sens, 0.0..=1.0).text("sensitivity"));
-                                released |= r.drag_stopped() || (r.changed() && !r.dragged());
+                                released |= settled(&ui.add(egui::Slider::new(&mut o.click_sens, 0.0..=1.0).text("sensitivity")));
                                 ui.add(egui::Slider::new(&mut o.click_strength, 0.0..=1.0).text("strength, reaches further in quiet places"));
                             });
                         }
@@ -723,7 +740,7 @@ impl App {
                             });
                         }
                         Stage::Denoise => {
-                            stage(ui, &mut o.denoise, "Reduce background noise", &f.noise, |ui| row(ui, Stage::Denoise, Some(("pauses", r.pauses.len()))), |ui| {
+                            stage(ui, &mut o.denoise, "Reduce background noise", &f.noise, |ui| row(ui, Stage::Denoise, None), |ui| {
                                 match fit_denoise {
                                     Some(fit) => {
                                         notch_slider(ui, &mut o.denoise_db, 3.0..=30.0, fit, "estimated", " dB", 0, "strength");
@@ -857,7 +874,6 @@ impl App {
             });
         });
         let (Some(player), len) = (&self.player, input.audio.len()) else { return };
-        let sr = input.audio.sample_rate as f64;
         let mut gains = false;
 
         ui.horizontal(|ui| {
@@ -872,8 +888,8 @@ impl App {
                 self.cleaned_on = true;
             }
             gains = ui.checkbox(&mut self.match_loudness, "Match loudness").changed();
-            let t = |s: f64| format!("{}:{:02}", s as u64 / 60, s as u64 % 60);
-            ui.label(format!("{} / {}", t(player.shared.position() / sr), t(len as f64 / sr)));
+            let t = |samples| model::clock(samples, input.audio.sample_rate);
+            ui.label(format!("{} / {}", t(player.shared.position() as usize), t(len)));
         });
         player.set_track(self.cleaned_on as usize);
         if let Some(e) = &player.error {

@@ -163,11 +163,13 @@ impl Default for VoiceClean {
 }
 
 impl VoiceClean {
-    /// Copies the persisted profile into the bank without allocating. Skips on contention.
+    /// Makes the bank follow the persisted profile without allocating. Skips on contention.
     fn reload_stored(&mut self) {
         let Some(bank) = self.bank.as_mut() else { return };
         let Ok(s) = self.params.profile.try_lock() else { return };
-        if s.power.len() > 1 && s.power.len() <= self.scratch.power.capacity() {
+        if s.power.len() < 2 {
+            bank.clear_profile();
+        } else if s.power.len() <= self.scratch.power.capacity() {
             self.scratch.sample_rate = s.sample_rate;
             self.scratch.power.clear();
             self.scratch.power.extend_from_slice(&s.power);

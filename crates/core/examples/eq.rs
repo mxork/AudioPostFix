@@ -1,14 +1,14 @@
 //! Prints what the gentle EQ does to recordings as they are, and with a known colour
 //! added to all of it or to the middle third.
 //! usage: eq FILE.wav...
-use voiceclean_core::{analysis::*, filters::{butterworth_highpass, Biquad}, io, tone, EqStyle};
+use voiceclean_core::{analysis::*, filters::{cut_rumble, Biquad}, io, tone, EqStyle};
 
 fn main() {
     for path in std::env::args().skip(1) {
         let a = io::read(path.as_ref()).unwrap();
         let sr = a.sample_rate;
         let mut x = mixdown(&a.channels);
-        butterworth_highpass(sr as f64, 80.0, 24).into_iter().for_each(|f| f.run(&mut x));
+        cut_rumble(&mut x, sr);
         println!("{path}");
         let line = |name: &str, x: &[f32]| {
             let mut y = vec![x.to_vec()];

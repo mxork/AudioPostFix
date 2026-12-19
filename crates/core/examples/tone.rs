@@ -26,7 +26,7 @@ fn main() {
     // Repeated, because the percentiles need more than a few seconds.
     let x: Vec<f32> = one.iter().copied().cycle().take(one.len().max(40 * sr as usize)).collect();
     let run = |v: &[f32]| {
-        let s = Settings::default().only(Stage::Eq);
+        let s = Settings { auto_eq: Some(tone::EqStyle::Gentle), ..Settings::off() };
         let (a, n) = process(&Audio { sample_rate: sr, channels: vec![v.to_vec()] }, &s, &mut |_, _| {}).unwrap();
         (a.channels.into_iter().next().unwrap(), n)
     };

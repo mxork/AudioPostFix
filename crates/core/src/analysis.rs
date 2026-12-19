@@ -18,6 +18,11 @@ pub(crate) fn percentile(v: &[f32], q: f32) -> f32 {
     *s.select_nth_unstable_by(i, f32::total_cmp).1
 }
 
+/// Level in dB of each `n` samples.
+pub(crate) fn levels(x: &[f32], n: usize) -> Vec<f32> {
+    x.chunks(n).map(|c| db(c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32)).collect()
+}
+
 pub fn mixdown(ch: &[Vec<f32>]) -> Vec<f32> {
     if ch.len() == 1 {
         return ch[0].clone();
@@ -39,10 +44,7 @@ pub struct Levels {
 /// Finds pauses: runs of at least 200 ms that stay near the recording's floor.
 pub fn find_gaps(x: &[f32], sr: u32) -> Levels {
     let hop = sr as usize / 100;
-    let lev: Vec<f32> = x
-        .chunks(hop)
-        .map(|c| db(c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32))
-        .collect();
+    let lev = levels(x, hop);
     let smooth: Vec<f32> = (0..lev.len())
         .map(|i| {
             let r = i.saturating_sub(1)..(i + 2).min(lev.len());

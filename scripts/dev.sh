@@ -11,8 +11,7 @@ cmd=${1:?test, build, find or levels}
 shift
 case "$cmd" in
 test)
-  cargo test -j4 -p voiceclean-core --features rooms
-  cargo test -j4 -p voiceclean-wizard -p voiceclean
+  cargo test -j4 -p voiceclean-core -p voiceclean-wizard -p voiceclean --features voiceclean-core/rooms
   ;;
 build) scripts/build.sh ;;
 find)
@@ -21,7 +20,7 @@ find)
   ffmpeg -nostdin -v error -ss "$2" -t "$3" -i "$1" -c:a pcm_f32le "$tmp/x.wav"
   for what in clicks thumps; do
     echo "$what"
-    cargo run -q -j4 -p voiceclean-core --example "$what" -- "$tmp/x.wav" "${4:-0.5}" |
+    cargo run -q -j4 -p voiceclean-core --example "$what" -- "$tmp/x.wav" ${4:+"$4"} |
       awk -v s="$2" '{ printf "  %.3f s%s\n", s + $1, substr($0, index($0, ",")) }'
   done
   ;;

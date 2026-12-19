@@ -1,5 +1,6 @@
-//! Playback of one of several equal-length tracks (A/B and previews) on the default output device. The stream callback shares only
-//! atomics and immutable `Arc` audio with the UI, so it never waits on a lock.
+//! Playback of one of several equal-length tracks (A/B and previews) on the default
+//! output device. The stream callback shares only atomics and immutable `Arc` audio
+//! with the UI, so it never waits on a lock.
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample, Stream, StreamConfig};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed};
@@ -108,7 +109,7 @@ fn build<T: SizedSample + FromSample<f32>>(
     // Per-track fade, so an A/B switch does not click. About 5 ms.
     let ramp = 1.0 / (0.005 * cfg.sample_rate as f32);
     let mut fade: Vec<f32> = (0..t.len()).map(|k| (k + 1 == t.len()) as u8 as f32).collect();
-    let mut buf = vec![0f32; 0];
+    let mut buf = vec![];
     dev.build_output_stream(
         cfg,
         move |out: &mut [T], _| {
@@ -164,6 +165,14 @@ fn fill(out: &mut [f32], n: usize, step: f64, ramp: f32, fade: &mut [f32], sh: &
     }
 }
 
+/// Why nothing can play, if so. Opening a stream is left to `Player::new`.
+pub fn probe() -> Option<String> {
+    match cpal::default_host().default_output_device() {
+        None => Some("no audio output device found".into()),
+        Some(d) => d.default_output_config().err().map(|e| e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -214,11 +223,6 @@ mod tests {
         fill(&mut out, 2, 1.0, 1.0, &mut [1.0, 0.0], &sh, &[&a, &a]);
         assert_eq!(out, [0.5; 4]);
     }
-}
-
-#[cfg(test)]
-mod switch_tests {
-    use super::*;
 
     #[test]
     fn switching_tracks_keeps_the_position() {
@@ -227,13 +231,5 @@ mod switch_tests {
         p.set_track(2);
         assert_eq!(p.shared.position(), 40.0);
         assert_eq!(p.shared.sel.load(Relaxed), 2);
-    }
-}
-
-/// Why nothing can play, if so. Opening a stream is left to `Player::new`.
-pub fn probe() -> Option<String> {
-    match cpal::default_host().default_output_device() {
-        None => Some("no audio output device found".into()),
-        Some(d) => d.default_output_config().err().map(|e| e.to_string()),
     }
 }

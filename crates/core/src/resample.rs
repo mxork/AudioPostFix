@@ -1,16 +1,24 @@
 //! Offline band-limited resampling.
 use rayon::prelude::*;
+use std::ops::Range;
 
 pub fn resample(x: &[f32], from: u32, to: u32) -> Vec<f32> {
+    resample_range(x, from, to, 0..resampled_len(x.len(), from, to))
+}
+
+pub fn resampled_len(len: usize, from: u32, to: u32) -> usize {
+    (len as f64 / (from as f64 / to as f64)).round() as usize
+}
+
+/// The samples `r` of what `resample` returns, without computing the others.
+pub fn resample_range(x: &[f32], from: u32, to: u32, r: Range<usize>) -> Vec<f32> {
     if from == to {
-        return x.to_vec();
+        return x[r].to_vec();
     }
     let step = from as f64 / to as f64;
     let cut = (1.0 / step).min(1.0) * 0.97;
     let half = (48.0 / cut).ceil() as isize;
-    let len = (x.len() as f64 / step).round() as usize;
-    (0..len)
-        .into_par_iter()
+    r.into_par_iter()
         .with_min_len(4096)
         .map(|i| {
             let t = i as f64 * step;

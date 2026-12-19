@@ -1,4 +1,6 @@
 //! Voice cleanup: whole-file processing in [`offline`], live in [`realtime`].
+// The loops over bins and frames index several arrays at once.
+#![allow(clippy::needless_range_loop)]
 pub mod analysis;
 pub mod audacity;
 pub mod denoise;
@@ -18,12 +20,12 @@ pub mod ticks;
 pub mod tone;
 pub mod wpe;
 
-pub use mix::{MusicBed, MusicMix};
 pub use denoise::DenoiseStyle;
-pub use tone::EqStyle;
 pub use level::{Compressor, Expander};
+pub use mix::{MusicBed, MusicMix};
+pub use offline::{analyze, process, voice_over_noise, working_gain, Loudness, Report, Sensitivity, Settings, Stage, ASSUMED_T60};
 pub use room::{Room, RoomKind};
-pub use offline::{voice_over_noise, working_gain, analyze, process, Loudness, Report, Sensitivity, Settings, ASSUMED_T60, Stage};
+pub use tone::EqStyle;
 
 #[derive(Clone, Debug, Default)]
 pub struct Audio {

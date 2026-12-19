@@ -68,15 +68,18 @@ impl Biquad {
 }
 
 /// Butterworth high-pass. `db_per_octave` is rounded to 12, 24, 36 or 48.
-pub fn butterworth_highpass(sr: f64, f: f64, db_per_octave: u32) -> Vec<Biquad> {
+pub fn butterworth_highpass(sr: f64, f: f64, db_per_octave: u32) -> impl Iterator<Item = Biquad> {
     let sections = (db_per_octave / 12).clamp(1, 4) as usize;
     let order = 2 * sections;
-    (0..sections)
-        .map(|k| {
-            let q = 1.0 / (2.0 * (PI * (2 * k + 1) as f64 / (2 * order) as f64).cos());
-            Biquad::highpass(sr, f, q)
-        })
-        .collect()
+    (0..sections).map(move |k| {
+        let q = 1.0 / (2.0 * (PI * (2 * k + 1) as f64 / (2 * order) as f64).cos());
+        Biquad::highpass(sr, f, q)
+    })
+}
+
+/// The fixed high-pass at 80 Hz that the detectors listen through.
+pub fn cut_rumble(x: &mut [f32], sr: u32) {
+    butterworth_highpass(sr as f64, 80.0, 24).for_each(|f| f.run(x));
 }
 
 /// Ducks the sibilance band when it is loud relative to the rest of the voice.

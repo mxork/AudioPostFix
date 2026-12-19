@@ -81,11 +81,7 @@ fn main() {
     let p = x.iter().fold(0f32, |m, v| m.max(v.abs()));
     x.iter_mut().for_each(|v| *v *= 0.3 / p);
     let rng = &mut Rng(0x9E3779B97F4A7C15);
-    let off = Settings {
-        declip: false, dethump: false, deplosive: false, highpass_hz: None, dehum: false, declick: None, denoise_db: None,
-        demouth: None, auto_eq: None, deverb: false, deess: None, compress: None, expand: None, room: None, loudness: None, ceiling_db: 60.0,
-        ..Default::default()
-    };
+    let off = Settings::off();
     let save = |name: &str, v: &[f32]| {
         if let Some(d) = args.get(2) {
             let a = Audio { sample_rate: sr, channels: vec![v.to_vec()] };

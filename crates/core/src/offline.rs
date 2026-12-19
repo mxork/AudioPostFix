@@ -1,10 +1,10 @@
 //! Whole-file cleanup.
-use crate::level::{Compressor, Expander};
 use crate::analysis::*;
 use crate::denoise::{lasting, DenoiseStyle, Suppressor, SuppressorParams};
-use crate::filters::{butterworth_highpass, Biquad, DeEsser};
-use crate::stft::{frame_len, Stft};
+use crate::filters::{butterworth_highpass, cut_rumble, Biquad, DeEsser};
+use crate::level::{Compressor, Expander};
 use crate::mix::{MusicBed, MusicMix};
+use crate::stft::{frame_len, Stft};
 use crate::tone::{suggest_eq, EqStyle};
 use crate::{level, repair, tone, wpe, Audio};
 use rayon::prelude::*;
@@ -99,7 +99,8 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// In the order `process` runs them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Stage {
     Declip,
     Dethump,
@@ -108,12 +109,12 @@ pub enum Stage {
     Dehum,
     Declick,
     Demouth,
-    Denoise,
     Deverb,
-    Eq,
+    Denoise,
     Deess,
-    Compress,
     Expand,
+    Compress,
+    Eq,
     Room,
     Music,
     /// Turns the music down while someone speaks.
@@ -122,29 +123,17 @@ pub enum Stage {
 }
 
 impl Stage {
-    /// Every stage in the order `process` runs them.
     pub const ALL: [Stage; 17] = {
         use Stage::*;
         [Declip, Dethump, Deplosive, Highpass, Dehum, Declick, Demouth, Deverb, Denoise, Deess, Expand, Compress, Eq, Room, Music, Duck, Loudness]
     };
-
-    fn position(self) -> usize {
-        Stage::ALL.iter().position(|s| *s == self).unwrap_or(0)
-    }
 }
 
 impl Settings {
-    /// These settings with every other stage off. The stage itself is on even
-    /// when the original has it off, using the default amount.
-    pub fn only(&self, stage: Stage) -> Self {
-        self.with(stage).keep(|s| s == stage)
-    }
-
     /// The enabled stages that run before `stage`, and the same plus `stage`.
     pub fn before_and_after(&self, stage: Stage) -> (Self, Self) {
         let on = self.with(stage);
-        let at = stage.position();
-        (on.keep(|s| s.position() < at), on.keep(|s| s.position() <= at))
+        (on.keep(|s| s < stage), on.keep(|s| s <= stage))
     }
 
     /// Turns `stage` on at its default amount if it is off.
@@ -179,41 +168,38 @@ impl Settings {
         s
     }
 
+    /// Every stage off, and peaks left alone.
+    pub fn off() -> Self {
+        Self::default().keep(|_| false)
+    }
+
     /// Turns off every stage that `on` rejects.
     fn keep(&self, on: impl Fn(Stage) -> bool) -> Self {
         Self {
             declip: self.declip && on(Stage::Declip),
+            dethump: self.dethump && on(Stage::Dethump),
+            deplosive: self.deplosive && on(Stage::Deplosive),
+            highpass_hz: self.highpass_hz.filter(|_| on(Stage::Highpass)),
+            dehum: self.dehum && on(Stage::Dehum),
+            declick: self.declick.filter(|_| on(Stage::Declick)),
+            demouth: self.demouth.filter(|_| on(Stage::Demouth)),
+            deverb: self.deverb && on(Stage::Deverb),
+            denoise_db: self.denoise_db.filter(|_| on(Stage::Denoise)),
+            deess: self.deess.filter(|_| on(Stage::Deess)),
+            expand: self.expand.filter(|_| on(Stage::Expand)),
+            compress: self.compress.filter(|_| on(Stage::Compress)),
+            auto_eq: self.auto_eq.filter(|_| on(Stage::Eq)),
+            room: self.room.filter(|_| on(Stage::Room)),
             bed: self.bed.clone().filter(|_| on(Stage::Music)).map(|mut b| {
                 if !on(Stage::Duck) {
                     b.mix = b.mix.flat();
                 }
                 b
             }),
-            dethump: self.dethump && on(Stage::Dethump),
-            highpass_hz: self.highpass_hz.filter(|_| on(Stage::Highpass)),
-            highpass_slope: self.highpass_slope,
-            dehum: self.dehum && on(Stage::Dehum),
-            dethump_sensitivity: self.dethump_sensitivity,
-            dethump_strength: self.dethump_strength,
-            deplosive: self.deplosive && on(Stage::Deplosive),
-            deplosive_strength: self.deplosive_strength,
-            demouth: self.demouth.filter(|_| on(Stage::Demouth)),
-            demouth_strength: self.demouth_strength,
-            declick_strength: self.declick_strength,
-            declick: self.declick.filter(|_| on(Stage::Declick)),
-            denoise_db: self.denoise_db.filter(|_| on(Stage::Denoise)),
-            denoise_style: self.denoise_style,
-            deverb: self.deverb && on(Stage::Deverb),
-            deverb_strength: self.deverb_strength,
-            deverb_t60: self.deverb_t60,
-            auto_eq: self.auto_eq.filter(|_| on(Stage::Eq)),
-            deess: self.deess.filter(|_| on(Stage::Deess)),
-            compress: self.compress.filter(|_| on(Stage::Compress)),
-            expand: self.expand.filter(|_| on(Stage::Expand)),
-            room: self.room.filter(|_| on(Stage::Room)),
             loudness: self.loudness.filter(|_| on(Stage::Loudness)),
             // Only the loudness stage may touch peaks.
             ceiling_db: if on(Stage::Loudness) { self.ceiling_db } else { 60.0 },
+            ..self.clone()
         }
     }
 }
@@ -274,7 +260,7 @@ pub fn voice_over_noise(a: &Audio) -> Option<f32> {
     let gain = working_gain(level::loudness(&a.channels, a.sample_rate));
     let mut x = mixdown(&a.channels);
     x.iter_mut().for_each(|v| *v *= gain);
-    butterworth_highpass(a.sample_rate as f64, 80.0, 24).into_iter().for_each(|f| f.run(&mut x));
+    cut_rumble(&mut x, a.sample_rate);
     let l = find_gaps(&x, a.sample_rate);
     distance(l.speech_db, l.noise_db)
 }
@@ -309,7 +295,7 @@ pub fn analyze(a: &Audio, sensitivity: Sensitivity) -> Report {
     raw.iter_mut().for_each(|v| *v *= gain);
     let gain_db = 20.0 * gain.log10();
     let mut x = raw.clone();
-    butterworth_highpass(sr as f64, 80.0, 24).into_iter().for_each(|f| f.run(&mut x));
+    cut_rumble(&mut x, sr);
     let levels = find_gaps(&x, sr);
     let pauses = clean_pauses(&x, sr);
     let ((hum_hz, reverb), ((echoes, clicks), eq)) = rayon::join(
@@ -368,7 +354,7 @@ pub(crate) fn run(
 ) -> Result<(Audio, Vec<String>), String> {
     let sr = input.sample_rate;
     let mut notes = vec![];
-    if input.channels.is_empty() || input.len() == 0 {
+    if input.is_empty() {
         return Err("the file holds no audio".into());
     }
     let mut ch = input.channels.clone();
@@ -391,7 +377,7 @@ pub(crate) fn run(
     // Clicks and thumps ring in the room too, so its decay is read before they go.
     let room = s.deverb.then(|| {
         let mut x = mixdown(&ch);
-        butterworth_highpass(sr as f64, 80.0, 24).into_iter().for_each(|f| f.run(&mut x));
+        cut_rumble(&mut x, sr);
         estimate_reverb(&x, sr)
     });
     if s.dethump || s.deplosive {
@@ -431,7 +417,7 @@ pub(crate) fn run(
     ] {
         let Some(sensitivity) = sensitivity else { continue };
         progress("Softening clicks and mouth sounds", 0.15);
-        let n: usize = ch
+        let n = ch
             .par_iter_mut()
             .map(|c| {
                 let found = find(c, sr, sensitivity);
@@ -440,14 +426,15 @@ pub(crate) fn run(
                 repair::repair_taps(c, sr, &taps, strength);
                 found.len() + taps.len()
             })
-            .sum();
+            // Most are heard on every channel.
+            .max()
+            .unwrap_or(0);
         notes.push(format!("{n} {name} repaired"));
     }
 
     let mut reverb = Reverb::default();
     if s.deverb {
         progress("Estimating the room", 0.2);
-        let mono = mixdown(&ch);
         reverb = room.unwrap_or_default();
         if !reverb.is_known() {
             // Strong reverb in a short file never falls far enough to be timed.
@@ -461,7 +448,7 @@ pub(crate) fn run(
             let k = t / reverb.t60();
             reverb.bands.iter_mut().for_each(|b| b.1 *= k);
         }
-        let echoes = find_echoes(&mono, sr);
+        let echoes = find_echoes(&mixdown(&ch), sr);
         let t60 = reverb.t60();
         if t60 > DRY_T60 || !echoes.is_empty() {
             progress("Removing reverb and echo", 0.25);
@@ -495,7 +482,7 @@ pub(crate) fn run(
     let levels = find_gaps(&mono, sr);
     if let Some(a) = s.deess {
         let mut fitted = DeEsser::new(sr as f64, a);
-        fitted.fit(&mixdown(&ch), levels.speech_threshold_db, a);
+        fitted.fit(&mono, levels.speech_threshold_db, a);
         ch.par_iter_mut().for_each(|c| {
             let mut d = fitted.clone();
             c.iter_mut().for_each(|v| *v = d.tick(*v));
@@ -537,15 +524,16 @@ pub(crate) fn run(
         }
         notes.push(note);
     }
-    if let Some(target) = s.loudness {
-        // A mono file plays from two speakers, 3 dB louder than it measures.
-        let mono = |channels: usize| if channels == 1 { 3.0 } else { 0.0 };
-        let target = match target {
-            Loudness::Lufs(l) => Some(l),
-            Loudness::Input => level::loudness(&input.channels, sr).map(|l| l + mono(input.channels.len())),
-        };
+    // A mono file plays from two speakers, 3 dB louder than it measures.
+    let mono = |channels: usize| if channels == 1 { 3.0 } else { 0.0 };
+    let target = s.loudness.and_then(|l| match l {
+        Loudness::Lufs(l) => Some(l),
+        Loudness::Input => level::loudness(&input.channels, sr).map(|l| l + mono(input.channels.len())),
+    });
+    if let Some(target) = target {
+        let target = target - mono(ch.len());
         for _ in 0..2 {
-            if let (Some(target), Some(l)) = (target.map(|t| t - mono(ch.len())), level::loudness(&ch, sr)) {
+            if let Some(l) = level::loudness(&ch, sr) {
                 level::gain(&mut ch, (target - l).min(40.0));
                 level::limit(&mut ch, sr, s.ceiling_db);
             }
@@ -554,6 +542,7 @@ pub(crate) fn run(
             notes.push(format!("loudness {l:.1} LUFS, true peak {:.1} dBTP", level::true_peak_db(&ch, sr)));
         }
     } else {
+        // Also when the input is too quiet to measure.
         ch.iter_mut().flatten().for_each(|v| *v /= gain);
         level::limit(&mut ch, sr, s.ceiling_db);
     }
@@ -612,13 +601,15 @@ fn suppress(ch: &mut [Vec<f32>], sr: u32, s: &Settings, reverb: &Reverb, heard: 
     sup.set_t60(|b| reverb.at(b as f32 * hz));
     let (mut g, mut held) = (vec![1f32; bins], vec![0f32; bins]);
     let every = sr as usize / stft.hop;
+    let strict = matches!(s.denoise_style, DenoiseStyle::Strict | DenoiseStyle::Audacity);
     for (f, row) in power.chunks(bins).enumerate() {
         if let (Some(m), Some(p), true) = (&map, &mut profile, f > 0 && f % every == 0) {
             m.at(f, p);
             sup.follow_profile(p);
         }
-        lasting(&power, bins, f, &mut held);
-        let strict = matches!(sup.style, DenoiseStyle::Strict | DenoiseStyle::Audacity);
+        if strict {
+            lasting(&power, bins, f, &mut held);
+        }
         sup.gains_if_lasting(row, strict.then_some(&held), &mut g);
         for sp in &mut specs {
             sp.data[f * bins..][..bins].iter_mut().zip(&g).for_each(|(c, g)| *c *= *g);

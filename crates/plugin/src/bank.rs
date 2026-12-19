@@ -17,12 +17,6 @@ pub fn empty_profile() -> Profile {
     Profile { sample_rate: 0.0, power: Vec::with_capacity(MAX_BINS) }
 }
 
-pub fn copy_profile(dst: &mut Profile, src: &Profile) {
-    dst.sample_rate = src.sample_rate;
-    dst.power.clear();
-    dst.power.extend_from_slice(&src.power);
-}
-
 impl Bank {
     /// Builds one engine per FFT size. Allocates, so call it from activate().
     pub fn new(sample_rate: f32, channels: usize, params: RealtimeParams, active: usize, stored: Option<&Profile>) -> Self {
@@ -61,15 +55,16 @@ impl Bank {
         if p.power.len() < 2 || p.power.len() > MAX_BINS || p.sample_rate <= 0.0 {
             return;
         }
-        copy_profile(&mut self.profile, p);
+        self.profile.sample_rate = p.sample_rate;
+        self.profile.power.clear();
+        self.profile.power.extend_from_slice(&p.power);
         self.has_profile = true;
         self.apply_profile();
     }
 
     fn apply_profile(&mut self) {
         let p = self.has_profile.then_some(&self.profile);
-        let e = &mut self.engines[self.active];
-        e.set_profile(p);
+        self.engines[self.active].set_profile(p);
     }
 
     pub fn clear_profile(&mut self) {
@@ -88,9 +83,8 @@ impl Bank {
         self.active = idx;
         self.engines[idx].reset();
         self.apply_profile();
-        let e = &mut self.engines[idx];
         if self.learning {
-            e.start_learning();
+            self.engines[idx].start_learning();
         }
         true
     }
@@ -119,6 +113,7 @@ impl Bank {
         let n = io.iter().map(|c| c.len()).min().unwrap_or(0);
         let ch = io.len().min(self.channels);
         let mut frame = [0.0f32; 2];
+        #[allow(clippy::needless_range_loop)]
         for i in 0..n {
             for c in 0..ch {
                 frame[c] = io[c][i];
@@ -153,7 +148,7 @@ mod tests {
         let mut l = noise(&mut seed, 4800, 0.1);
         let mut r = l.clone();
         process_wrapper(|| {
-            assert!(bank.set_learning(true) == false);
+            assert!(!bank.set_learning(true));
             bank.process(params, &mut [&mut l[..], &mut r[..]]);
             assert!(bank.set_learning(false));
             for idx in [0, 3, 1, 2] {

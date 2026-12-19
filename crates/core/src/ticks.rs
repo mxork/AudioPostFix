@@ -1,6 +1,6 @@
 //! Finds short sounds above 3 kHz: mouse clicks, and the clusters of small
 //! ticks that a mouth or a chair makes. Also finds the esses.
-use crate::analysis::{db, percentile};
+use crate::analysis::{levels, percentile};
 use crate::filters::{butterworth_highpass, Biquad};
 use std::ops::Range;
 
@@ -28,13 +28,9 @@ struct Tick {
     seed: bool,
 }
 
-fn levels(x: &[f32], n: usize) -> Vec<f32> {
-    x.chunks(n).map(|c| db(c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32)).collect()
-}
-
 fn band(x: &[f32], sr: u32, lo: f64, hi: Option<f64>) -> Vec<f32> {
     let mut y = x.to_vec();
-    butterworth_highpass(sr as f64, lo, 24).into_iter().for_each(|f| f.run(&mut y));
+    butterworth_highpass(sr as f64, lo, 24).for_each(|f| f.run(&mut y));
     if let Some(hi) = hi.filter(|h| *h < sr as f64 * 0.45) {
         for q in [0.541, 1.307] {
             Biquad::lowpass(sr as f64, hi, q).run(&mut y);

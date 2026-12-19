@@ -44,11 +44,20 @@ pub struct Pauses {
 impl Excerpt {
     /// What the stage took out.
     pub fn removed(&self) -> Audio {
-        let channels = self.before.channels.iter().zip(&self.after.channels);
-        Audio {
-            sample_rate: self.before.sample_rate,
-            channels: channels.map(|(b, a)| b.iter().zip(a).map(|(b, a)| b - a).collect()).collect(),
-        }
+        difference(&self.before, &self.after)
+    }
+
+    /// What the stage put in.
+    pub fn added(&self) -> Audio {
+        difference(&self.after, &self.before)
+    }
+}
+
+fn difference(a: &Audio, b: &Audio) -> Audio {
+    let channels = a.channels.iter().zip(&b.channels);
+    Audio {
+        sample_rate: a.sample_rate,
+        channels: channels.map(|(a, b)| a.iter().zip(b).map(|(a, b)| a - b).collect()).collect(),
     }
 }
 

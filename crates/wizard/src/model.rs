@@ -1,7 +1,6 @@
 //! Wizard logic with no GUI or audio device, so it can be tested.
 use eframe::egui::{Color32, ColorImage};
-use std::path::Path;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use voiceclean_core::{Audio, DenoiseStyle, Loudness, MusicBed, MusicMix, Report, Sensitivity, Settings, Stage};
 
@@ -219,6 +218,54 @@ impl Opts {
             ..Settings::default()
         }
     }
+
+    pub fn is_on(&self, stage: Stage) -> bool {
+        match stage {
+            Stage::Music => self.music && self.bed.is_some(),
+            Stage::Duck => self.autoduck && self.is_on(Stage::Music),
+            Stage::Declip => self.declip,
+            Stage::Dethump => self.dethump,
+            Stage::Deplosive => self.deplosive,
+            Stage::Highpass => self.highpass,
+            Stage::Dehum => self.dehum,
+            Stage::Declick => self.declick,
+            Stage::Demouth => self.demouth,
+            Stage::Denoise => self.denoise,
+            Stage::Deverb => self.deverb,
+            Stage::Eq => self.auto_eq,
+            Stage::Deess => self.deess,
+            Stage::Compress => self.compress,
+            Stage::Expand => self.expand,
+            Stage::Room => self.room,
+            Stage::Loudness => self.loudness,
+        }
+    }
+
+    /// The settings with `stage` switched on, keeping its slider values, so a
+    /// stage can be previewed while its checkbox is off.
+    pub fn settings_for(&self, stage: Stage) -> Settings {
+        let mut o = self.clone();
+        match stage {
+            Stage::Music => o.music = true,
+            Stage::Duck => o.autoduck = true,
+            Stage::Declip => o.declip = true,
+            Stage::Dethump => o.dethump = true,
+            Stage::Deplosive => o.deplosive = true,
+            Stage::Highpass => o.highpass = true,
+            Stage::Dehum => o.dehum = true,
+            Stage::Declick => o.declick = true,
+            Stage::Demouth => o.demouth = true,
+            Stage::Denoise => o.denoise = true,
+            Stage::Deverb => o.deverb = true,
+            Stage::Eq => o.auto_eq = true,
+            Stage::Deess => o.deess = true,
+            Stage::Compress => o.compress = true,
+            Stage::Expand => o.expand = true,
+            Stage::Room => o.room = true,
+            Stage::Loudness => o.loudness = true,
+        }
+        o.settings()
+    }
 }
 
 const COLS: usize = 2048;
@@ -291,7 +338,6 @@ pub fn detected_t60(r: &Report) -> f32 {
 }
 
 pub fn findings(r: &Report) -> Findings {
-    let hz = |v: &[f32]| v.iter().map(|f| format!("{f:.0}")).collect::<Vec<_>>().join(", ");
     let mins = r.seconds / 60.0;
     let mut reverb = if !r.reverb.is_known() {
         format!("Too few clean fades after words to measure the room. {} s is assumed.", voiceclean_core::ASSUMED_T60)
@@ -312,7 +358,7 @@ pub fn findings(r: &Report) -> Findings {
         hum: if r.hum_hz.is_empty() {
             "No mains hum found.".into()
         } else {
-            format!("Mains hum at {} Hz.", hz(&r.hum_hz))
+            format!("Mains hum at {}.", voiceclean_core::offline::list_hz(&r.hum_hz))
         },
         noise: if r.gap_seconds > 0.0 {
             format!(
@@ -336,106 +382,11 @@ pub fn findings(r: &Report) -> Findings {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn default_opts_match_core_defaults() {
-        let o = Opts::default().settings();
-        let d = Settings::default();
-        assert_eq!(format!("{o:?}"), format!("{d:?}"));
-        assert!(!o.deplosive && o.bed.is_none() && o.loudness == Some(Loudness::Input));
-    }
-
-    #[test]
-    fn steps() {
-        let s = Step::Open.after(Event::Next).after(Event::Processed);
-        assert_eq!(s, Step::Compare);
-        assert_eq!(s.after(Event::Back), Step::Review);
-        assert_eq!(Step::Review.after(Event::Back), Step::Open);
-        assert_eq!(s.after(Event::Export).after(Event::Another), Step::Open);
-        assert_eq!(Step::Open.after(Event::Export), Step::Open);
-    }
-
-    #[test]
-    fn spectrogram_shows_a_tone_at_its_frequency() {
-        let tone = (0..48_000).map(|i| (i as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin()).collect();
-        let p = spectrogram(&Audio { sample_rate: 48_000, channels: vec![tone] });
-        let level = |row: usize| p.pixels()[row * COLS + COLS / 2].r() as u32;
-        let brightest = (0..ROWS).max_by_key(|&r| level(r)).unwrap() as f32 / ROWS as f32;
-        assert!((brightest - frequency_y(1000.0, 48_000).unwrap()).abs() < 0.03);
-        assert!(frequency_y(10_000.0, 8_000).is_none());
-    }
-
-    #[test]
-    fn seek_and_gains() {
-        assert_eq!(frame_at(150.0, 100.0, 100.0, 1000), 500.0);
-        assert_eq!(frame_at(0.0, 100.0, 100.0, 1000), 0.0);
-        assert_eq!(frame_at(999.0, 100.0, 100.0, 1000), 1000.0);
-        let (a, b) = match_gains(Some(-20.0), Some(-14.0));
-        assert_eq!(a, 1.0);
-        assert!((b - 0.5012).abs() < 1e-3);
-        assert_eq!(match_gains(None, Some(-14.0)), (1.0, 1.0));
-        assert_eq!(clean_name(Path::new("/x/talk.v2.opus")), "talk.v2-clean.opus");
-    }
-}
-
 pub fn clicks_text(n: usize, what: &str, near: bool) -> String {
     let place = if near { " in the 30 s around the preview" } else { "" };
     match n {
         0 => format!("No {what} found{place} at this sensitivity."),
         n => format!("{n} {what} found{place} at this sensitivity."),
-    }
-}
-
-impl Opts {
-    pub fn is_on(&self, stage: Stage) -> bool {
-        match stage {
-            Stage::Music => self.music && self.bed.is_some(),
-            Stage::Duck => self.autoduck && self.is_on(Stage::Music),
-            Stage::Declip => self.declip,
-            Stage::Dethump => self.dethump,
-            Stage::Deplosive => self.deplosive,
-            Stage::Highpass => self.highpass,
-            Stage::Dehum => self.dehum,
-            Stage::Declick => self.declick,
-            Stage::Demouth => self.demouth,
-            Stage::Denoise => self.denoise,
-            Stage::Deverb => self.deverb,
-            Stage::Eq => self.auto_eq,
-            Stage::Deess => self.deess,
-            Stage::Compress => self.compress,
-            Stage::Expand => self.expand,
-            Stage::Room => self.room,
-            Stage::Loudness => self.loudness,
-        }
-    }
-
-    /// The settings with `stage` switched on, keeping its slider values, so a
-    /// stage can be previewed while its checkbox is off.
-    pub fn settings_for(&self, stage: Stage) -> Settings {
-        let mut o = self.clone();
-        match stage {
-            Stage::Music => o.music = true,
-            Stage::Duck => o.autoduck = true,
-            Stage::Declip => o.declip = true,
-            Stage::Dethump => o.dethump = true,
-            Stage::Deplosive => o.deplosive = true,
-            Stage::Highpass => o.highpass = true,
-            Stage::Dehum => o.dehum = true,
-            Stage::Declick => o.declick = true,
-            Stage::Demouth => o.demouth = true,
-            Stage::Denoise => o.denoise = true,
-            Stage::Deverb => o.deverb = true,
-            Stage::Eq => o.auto_eq = true,
-            Stage::Deess => o.deess = true,
-            Stage::Compress => o.compress = true,
-            Stage::Expand => o.expand = true,
-            Stage::Room => o.room = true,
-            Stage::Loudness => o.loudness = true,
-        }
-        o.settings()
     }
 }
 
@@ -538,7 +489,7 @@ pub fn find_ticks(a: &Audio, loudness: Option<f64>, start_s: f32, sensitivity: S
     let gain = voiceclean_core::working_gain(loudness);
     x.iter_mut().for_each(|v| *v *= gain);
     let thumps = repair::find_low_bursts(&x, a.sample_rate, sensitivity.thump).thumps.at;
-    voiceclean_core::filters::butterworth_highpass(a.sample_rate as f64, 80.0, 24).into_iter().for_each(|f| f.run(&mut x));
+    voiceclean_core::filters::cut_rumble(&mut x, a.sample_rate);
     Found {
         near_s: Some(start_s),
         sensitivity,
@@ -548,9 +499,55 @@ pub fn find_ticks(a: &Audio, loudness: Option<f64>, start_s: f32, sensitivity: S
     }
 }
 
+/// Loudness as heard: a mono file plays from both speakers.
+pub fn heard_loudness(a: &Audio) -> Option<f64> {
+    let both = if a.channels.len() == 1 { 10.0 * 2f64.log10() } else { 0.0 };
+    voiceclean_core::level::loudness(&a.channels, a.sample_rate).map(|l| l + both)
+}
+
 #[cfg(test)]
-mod preview_tests {
+mod tests {
     use super::*;
+
+    #[test]
+    fn default_opts_match_core_defaults() {
+        let o = Opts::default().settings();
+        let d = Settings::default();
+        assert_eq!(format!("{o:?}"), format!("{d:?}"));
+        assert!(!o.deplosive && o.bed.is_none() && o.loudness == Some(Loudness::Input));
+    }
+
+    #[test]
+    fn steps() {
+        let s = Step::Open.after(Event::Next).after(Event::Processed);
+        assert_eq!(s, Step::Compare);
+        assert_eq!(s.after(Event::Back), Step::Review);
+        assert_eq!(Step::Review.after(Event::Back), Step::Open);
+        assert_eq!(s.after(Event::Export).after(Event::Another), Step::Open);
+        assert_eq!(Step::Open.after(Event::Export), Step::Open);
+    }
+
+    #[test]
+    fn spectrogram_shows_a_tone_at_its_frequency() {
+        let tone = (0..48_000).map(|i| (i as f32 * 1000.0 * std::f32::consts::TAU / 48_000.0).sin()).collect();
+        let p = spectrogram(&Audio { sample_rate: 48_000, channels: vec![tone] });
+        let level = |row: usize| p.pixels()[row * COLS + COLS / 2].r() as u32;
+        let brightest = (0..ROWS).max_by_key(|&r| level(r)).unwrap() as f32 / ROWS as f32;
+        assert!((brightest - frequency_y(1000.0, 48_000).unwrap()).abs() < 0.03);
+        assert!(frequency_y(10_000.0, 8_000).is_none());
+    }
+
+    #[test]
+    fn seek_and_gains() {
+        assert_eq!(frame_at(150.0, 100.0, 100.0, 1000), 500.0);
+        assert_eq!(frame_at(0.0, 100.0, 100.0, 1000), 0.0);
+        assert_eq!(frame_at(999.0, 100.0, 100.0, 1000), 1000.0);
+        let (a, b) = match_gains(Some(-20.0), Some(-14.0));
+        assert_eq!(a, 1.0);
+        assert!((b - 0.5012).abs() < 1e-3);
+        assert_eq!(match_gains(None, Some(-14.0)), (1.0, 1.0));
+        assert_eq!(clean_name(Path::new("/x/talk.v2.opus")), "talk.v2-clean.opus");
+    }
 
     #[test]
     fn keys_follow_only_the_stage_settings() {
@@ -659,19 +656,6 @@ mod preview_tests {
         assert_eq!(minutes(327.79), "5:27.8");
         assert_eq!((seconds("5:27.8"), seconds("12.5"), seconds("x")), (Some(327.8), Some(12.5), None));
     }
-}
-
-/// Loudness as heard: a mono file plays from both speakers.
-pub fn heard_loudness(a: &Audio) -> Option<f64> {
-    match a.channels.len() {
-        1 => voiceclean_core::level::loudness(&[a.channels[0].clone(), a.channels[0].clone()], a.sample_rate),
-        _ => voiceclean_core::level::loudness(&a.channels, a.sample_rate),
-    }
-}
-
-#[cfg(test)]
-mod music_tests {
-    use super::*;
 
     fn bed() -> Bed {
         Bed { path: "/x/bed.mp3".into(), audio: Arc::new(Audio { sample_rate: 8000, channels: vec![vec![0.1; 80]] }), id: 1 }

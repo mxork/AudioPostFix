@@ -1,8 +1,8 @@
-//! Sample repair: clipped peaks and clicks.
-use crate::analysis::{db, percentile};
+//! Sample repair: clipped peaks, thumps, plosives, clicks and taps.
+use crate::analysis::{levels, percentile};
 use crate::filters::Biquad;
-use crate::ticks::{find_taps, find_ticks};
 use crate::stft::{sqrt_hann, C32};
+use crate::ticks::{find_taps, find_ticks};
 use rayon::prelude::*;
 use realfft::RealFftPlanner;
 use std::ops::Range;
@@ -33,7 +33,7 @@ pub fn clip_level(x: &[f32]) -> Option<f32> {
 pub fn declip(x: &mut [f32], level: f32) {
     const N: usize = 1024;
     const HOP: usize = N / 4;
-    let window = crate::stft::sqrt_hann(N);
+    let window = sqrt_hann(N);
     let mut pl = RealFftPlanner::<f32>::new();
     let (fwd, inv) = (pl.plan_fft_forward(2 * N), pl.plan_fft_inverse(2 * N));
     let scale = 1.0 / (2.0 * N as f32).sqrt();
@@ -172,14 +172,11 @@ pub struct LowBursts {
 pub fn find_low_bursts(x: &[f32], sr: u32, sensitivity: f32) -> LowBursts {
     let stricter = 20.0 * (0.5 - sensitivity.clamp(0.0, 1.0));
     let hop = sr as usize / 100;
-    let levels = |b: &[f32]| -> Vec<f32> {
-        b.chunks(hop).map(|c| db(c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32)).collect()
-    };
-    let env = low_bands(x, sr).map(|b| levels(&b));
+    let env = low_bands(x, sr).map(|b| levels(&b, hop));
     // Vowels are loud from 400 to 2000 Hz. The breath of a plosive is not.
     let mut mid = lowpass_zero_phase(x, sr, 2000.0);
     mid.iter_mut().zip(lowpass_zero_phase(x, sr, 400.0)).for_each(|(m, l)| *m -= l);
-    let mid = levels(&mid);
+    let mid = levels(&mid, hop);
     let usual = |e: &[f32], q| {
         let live: Vec<f32> = e.iter().copied().filter(|&v| v > -100.0).collect();
         if live.is_empty() { -100.0 } else { percentile(&live, q) }
@@ -394,8 +391,7 @@ pub fn repair_taps(x: &mut [f32], sr: u32, taps: &[Range<usize>], strength: f32)
         let edges = [400.0, 1000.0, 3000.0].map(|hz| lowpass_zero_phase(part, sr, hz));
         for k in 0..2 {
             let band: Vec<f32> = edges[k + 1].iter().zip(&edges[k]).map(|(a, b)| a - b).collect();
-            let level: Vec<f32> =
-                band.chunks(2 * ms).map(|c| db(c.iter().map(|v| v * v).sum::<f32>() / c.len() as f32)).collect();
+            let level = levels(&band, 2 * ms);
             let (a, b) = ((t.start - from) / (2 * ms), (t.end - from).div_ceil(2 * ms).min(level.len()));
             let side: Vec<f32> =
                 level[a.saturating_sub(30)..a].iter().chain(&level[b..(b + 30).min(level.len())]).copied().collect();

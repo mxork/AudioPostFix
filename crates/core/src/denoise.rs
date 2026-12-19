@@ -115,8 +115,8 @@ impl Suppressor {
         }
         for k in 0..self.bins {
             self.noise[k] *= p[k] / self.profile[k].max(1e-12);
-            self.profile[k] = p[k];
         }
+        self.profile.copy_from_slice(p);
     }
 
     /// Forgets the signal heard so far. Keeps the profile and parameters.
@@ -136,10 +136,6 @@ impl Suppressor {
             let t = t60(k);
             *d = if t > 0.0 { 10f32.powf(-6.0 * self.hop_s / t) } else { 0.0 };
         }
-    }
-
-    pub fn noise(&self) -> &[f32] {
-        &self.noise
     }
 
     /// Turns one frame of bin powers into gains.
@@ -297,7 +293,7 @@ impl Suppressor {
 /// Exponential integral E1, Abramowitz and Stegun 5.1.53 and 5.1.56.
 fn expint(x: f32) -> f32 {
     if x < 1.0 {
-        -x.ln() - 0.577_215_66
+        -x.ln() - std::f32::consts::EULER_GAMMA
             + x * (0.999_991_93
                 + x * (-0.249_910_55
                     + x * (0.055_199_68 + x * (-0.009_760_04 + x * 0.001_078_57))))
