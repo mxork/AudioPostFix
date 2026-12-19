@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Checks the CLI against the saved clips in samples/wet. usage: reference.sh [--save] [BINARY]
+# Checks the CLI against the saved clips in samples/wet, which are not in the repo. usage: reference.sh [--save] [BINARY]
 set -euo pipefail
 cd "$(dirname "$0")/.."
 save=no
 if [ "${1:-}" = --save ]; then save=yes; shift; fi
-bin=${1:-dist/linux/voiceclean}
+bin=${1:-dist/linux/audiopostfix-cli}
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 

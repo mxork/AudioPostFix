@@ -42,7 +42,7 @@ impl NiceEguiApp for VoiceEditor {
         ui.ctx().request_repaint_after(Duration::from_millis(250));
 
         egui::Frame::new().inner_margin(egui::Margin::same(8)).show(ui, |ui| {
-            ui.heading("Voice Clean");
+            ui.heading("AudioPostFix");
             let group = |ui: &mut egui::Ui, title: &str, f: &mut dyn FnMut(&mut egui::Ui)| {
                 ui.add_space(6.0);
                 ui.group(|ui| {

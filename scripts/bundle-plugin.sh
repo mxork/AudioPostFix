@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Builds the plugin into dist/<os>/ as "Voice Clean.clap" and "Voice Clean.vst3".
+# Builds the plugin into dist/<os>/ as "AudioPostFix.clap" and "AudioPostFix.vst3".
 # Usage: scripts/bundle-plugin.sh [windows]
 set -euo pipefail
 
@@ -7,7 +7,7 @@ root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$root"
 target_dir="${CARGO_TARGET_DIR:-target}"
 case "$target_dir" in /*) ;; *) target_dir="$root/$target_dir" ;; esac
-name="Voice Clean"
+name="AudioPostFix"
 lib=voiceclean_plugin
 
 bundle() { # os, cargo triple args, built file, vst3 arch dir, vst3 file extension

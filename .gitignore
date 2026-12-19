@@ -4,7 +4,8 @@
 *.profraw
 __pycache__/
 
-# Recordings and listening clips. The small reference set is in samples/.
+# Recordings, listening clips and the reference set for scripts/reference.sh.
+/samples/
 /preview/
 /*.wav
 /*.flac

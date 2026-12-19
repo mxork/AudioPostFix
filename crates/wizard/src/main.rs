@@ -1008,5 +1008,5 @@ fn main() -> eframe::Result {
         viewport: egui::ViewportBuilder::default().with_inner_size([760.0, 700.0]).with_min_inner_size([560.0, 480.0]).with_drag_and_drop(true),
         ..Default::default()
     };
-    eframe::run_native("Voice cleanup", opts, Box::new(|cc| Ok(Box::new(App::new(arg, &cc.egui_ctx)))))
+    eframe::run_native("AudioPostFix", opts, Box::new(|cc| Ok(Box::new(App::new(arg, &cc.egui_ctx)))))
 }

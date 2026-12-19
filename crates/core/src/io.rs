@@ -181,9 +181,23 @@ impl Format {
         if self.ext == "wav" {
             return Ok(());
         }
-        let found = Command::new("ffmpeg").arg("-version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
+        let found = ffmpeg().arg("-version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status();
         found.map(|_| ()).map_err(|_| format!("saving as .{} needs the ffmpeg program. Install it, or save as .wav", self.ext))
     }
+}
+
+/// On Windows a copy next to the program is found before one on the PATH.
+fn ffmpeg() -> Command {
+    #[allow(unused_mut)]
+    let mut c = Command::new("ffmpeg");
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // Without this the wizard flashes a console window.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        c.creation_flags(CREATE_NO_WINDOW);
+    }
+    c
 }
 
 impl std::fmt::Display for Format {
@@ -213,7 +227,7 @@ pub fn write(path: &Path, a: &Audio, format: &Format) -> Result<(), String> {
     }
     format.check()?;
     let fail = |e: &dyn std::fmt::Display| format!("{}: {e}", path.display());
-    let mut c = Command::new("ffmpeg");
+    let mut c = ffmpeg();
     c.args(["-v", "error", "-y", "-f", "f32le"]);
     c.args(["-ar", &a.sample_rate.to_string(), "-ac", &a.channels.len().to_string(), "-i", "pipe:0"]);
     let big = matches!(format.ext.as_str(), "aif" | "aiff");

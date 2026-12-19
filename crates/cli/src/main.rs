@@ -49,7 +49,7 @@ enum StyleArg {
 
 /// Cleans up a voice recording: rumble, hum, noise, reverb, harshness, level.
 #[derive(Parser)]
-#[command(name = "voiceclean", version, max_term_width = 90)]
+#[command(name = "audiopostfix-cli", version, max_term_width = 90)]
 struct Args {
     /// Recording to clean (wav, flac, mp3, m4a, ogg, opus, aiff, ...)
     input: PathBuf,
@@ -370,7 +370,7 @@ mod tests {
     /// The numbers in the help text are written by hand.
     #[test]
     fn default_flags_match_core_defaults() {
-        let parse = |flags: &[&str]| Args::parse_from(["voiceclean", "a.wav", "b.wav"].iter().chain(flags));
+        let parse = |flags: &[&str]| Args::parse_from(["audiopostfix-cli", "a.wav", "b.wav"].iter().chain(flags));
         let s = settings(&parse(&[]), None, None).unwrap();
         assert_eq!(format!("{s:?}"), format!("{:?}", Settings::default()));
         let bed = || Some(MusicBed::new(Default::default()));

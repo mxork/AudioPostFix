@@ -1,0 +1,4 @@
+# Release builds: an older glibc than most desktops have, and no paths of the host.
+FROM docker.io/library/rust:1-bookworm
+RUN apt-get -o APT::Sandbox::User=root update && apt-get -o APT::Sandbox::User=root install -y --no-install-recommends cmake libasound2-dev mingw-w64 pkg-config && rm -rf /var/lib/apt/lists/*
+RUN rustup target add x86_64-pc-windows-gnu

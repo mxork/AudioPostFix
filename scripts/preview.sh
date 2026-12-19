@@ -3,7 +3,7 @@
 # usage: scripts/preview.sh [START_SECONDS...]
 set -euo pipefail
 cd "$(dirname "$0")/.."
-bin=${VOICECLEAN:-dist/linux/voiceclean}
+bin=${VOICECLEAN:-dist/linux/audiopostfix-cli}
 src=example.opus
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

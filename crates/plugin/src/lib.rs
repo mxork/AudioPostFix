@@ -192,8 +192,8 @@ impl VoiceClean {
 }
 
 impl Plugin for VoiceClean {
-    const NAME: &'static str = "Voice Clean";
-    const VENDOR: &'static str = "voiceclean";
+    const NAME: &'static str = "AudioPostFix";
+    const VENDOR: &'static str = "AudioPostFix";
     const URL: &'static str = "";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
@@ -299,7 +299,7 @@ impl Plugin for VoiceClean {
 }
 
 impl ClapPlugin for VoiceClean {
-    const CLAP_ID: &'static str = "org.voiceclean.voice-clean";
+    const CLAP_ID: &'static str = "org.audiopostfix.audiopostfix";
     const CLAP_DESCRIPTION: Option<&'static str> = Some("Voice cleanup: high-pass, denoise, dereverb, de-ess");
     const CLAP_MANUAL_URL: Option<&'static str> = None;
     const CLAP_SUPPORT_URL: Option<&'static str> = None;
@@ -308,7 +308,7 @@ impl ClapPlugin for VoiceClean {
 }
 
 impl Vst3Plugin for VoiceClean {
-    const VST3_CLASS_ID: [u8; 16] = *b"VoiceCleanPlugin";
+    const VST3_CLASS_ID: [u8; 16] = *b"AudioPostFixPlug";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] = &[Vst3SubCategory::Fx, Vst3SubCategory::Restoration];
 }
 

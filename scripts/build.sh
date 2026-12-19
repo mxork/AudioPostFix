@@ -9,12 +9,12 @@ target_dir="${CARGO_TARGET_DIR:-target}"
 
 cargo build --release -p voiceclean-wizard -p voiceclean --features rooms
 mkdir -p dist/linux
-install -m755 "$target_dir/release/voiceclean-wizard" "$target_dir/release/voiceclean" dist/linux/
+install -m755 "$target_dir/release/AudioPostFix" "$target_dir/release/audiopostfix-cli" dist/linux/
 cp crates/core/assets/AIR-LICENSE.txt dist/linux/
 
 if [[ "${1:-}" == "windows" ]]; then
     cargo build --release -p voiceclean-wizard -p voiceclean --features rooms --target x86_64-pc-windows-gnu
     mkdir -p dist/windows
-    install -m755 "$target_dir/x86_64-pc-windows-gnu/release/voiceclean-wizard.exe" "$target_dir/x86_64-pc-windows-gnu/release/voiceclean.exe" dist/windows/
+    install -m755 "$target_dir/x86_64-pc-windows-gnu/release/AudioPostFix.exe" "$target_dir/x86_64-pc-windows-gnu/release/audiopostfix-cli.exe" dist/windows/
     cp crates/core/assets/AIR-LICENSE.txt dist/windows/
 fi
