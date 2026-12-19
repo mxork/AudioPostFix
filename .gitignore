@@ -1,0 +1,20 @@
+# Build output
+/target/
+/dist/
+*.profraw
+__pycache__/
+
+# Recordings and listening clips. The small reference set is in samples/.
+/preview/
+/*.wav
+/*.flac
+/*.opus
+/*.mp3
+/*.m4a
+/*.ogg
+
+# Editors and systems
+.idea/
+.vscode/
+*.swp
+.DS_Store

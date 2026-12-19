@@ -1,0 +1,15 @@
+[package]
+name = "voiceclean-wizard"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+rooms = ["voiceclean-core/rooms"]
+
+[dependencies]
+voiceclean-core.workspace = true
+# glow, not the default wgpu: it needs only OpenGL 2, so it also runs under Xvfb and on old drivers.
+eframe = { version = "0.38", default-features = false, features = ["glow", "default_fonts", "x11", "wayland"] }
+rfd = "0.18"
+cpal = "0.18"

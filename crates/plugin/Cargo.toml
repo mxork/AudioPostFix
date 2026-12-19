@@ -1,0 +1,21 @@
+[package]
+name = "voiceclean-plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[dependencies]
+voiceclean-core = { path = "../core", default-features = false }
+nice-plug = "0.4"
+nice-plug-egui = "0.6"
+egui = { version = "0.37", features = ["default_fonts"] }
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+# Panics on any allocation inside process_wrapper in debug builds.
+nice-plug = { version = "0.4", features = ["assert_process_allocs"] }
+nice-assert-no-alloc = "1.0"
+clap-sys = "0.5"

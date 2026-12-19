@@ -1,0 +1,12 @@
+[package]
+name = "voiceclean"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+rooms = ["voiceclean-core/rooms"]
+
+[dependencies]
+voiceclean-core.workspace = true
+clap = { version = "4.6", features = ["derive"] }

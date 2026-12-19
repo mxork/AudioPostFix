@@ -1,0 +1,19 @@
+[package]
+name = "voiceclean-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+default = ["files"]
+files = ["dep:symphonia", "dep:symphonia-opus", "dep:hound"]
+# Recorded rooms inside the binary. Generated rooms are always there.
+rooms = []
+
+[dependencies]
+realfft = "3.5"
+rayon = "1.12"
+ebur128 = "0.1"
+symphonia = { version = "0.6", features = ["all"], optional = true }
+symphonia-opus = { version = "0.1", optional = true }
+hound = { version = "3.5", optional = true }
